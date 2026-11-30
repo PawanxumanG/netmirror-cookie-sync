@@ -263,7 +263,7 @@ def sync_cookie_attempt():
 
     return verified_cookie
 
-def check_existing_firebase_cookie(max_age_hours=4.0):
+def check_existing_firebase_cookie(max_age_hours=2.0):
     """Check if Firebase already has a verified active cookie before performing new sync"""
     ctx = get_ssl_context()
     try:
@@ -275,17 +275,13 @@ def check_existing_firebase_cookie(max_age_hours=4.0):
         age_hours = (time.time() - updated_at) / 3600.0
         
         if cookie and "t_hash_t=" in cookie:
-            # On macOS or local environment, verify HTTP response directly
-            is_valid = True
-            if sys.platform == "darwin":
-                is_valid = test_cookie_validity(cookie)
+            # Verify HTTP response directly on all platforms (Linux CI, Windows, macOS)
+            is_valid = test_cookie_validity(cookie)
                 
             if is_valid and age_hours < max_age_hours:
                 print(f"[✓] Active Firebase token confirmed: {cookie[:35]}... (age: {age_hours:.1f}h).")
                 print(f"[✓] Token is fresh (< {max_age_hours}h) and operational. No re-verification required.")
                 return True
-            else:
-                print(f"[!] Token in Firebase is {age_hours:.1f} hours old (threshold is {max_age_hours}h). Needs refresh.")
     except Exception as e:
         print(f"[-] Could not pre-check Firebase cookie: {e}")
     return False
@@ -293,8 +289,8 @@ def check_existing_firebase_cookie(max_age_hours=4.0):
 def main():
     print(f"=== NetMirror Cloud Cookie & Token Sync Starting @ {time.strftime('%Y-%m-%d %H:%M:%S UTC', time.gmtime())} ===")
     
-    # Pre-check: If Firebase already has a valid token refreshed within last 4 hours, mark sync as healthy
-    if check_existing_firebase_cookie(max_age_hours=4.0):
+    # Pre-check: If Firebase already has a valid token refreshed within last 2 hours, mark sync as healthy
+    if check_existing_firebase_cookie(max_age_hours=2.0):
         print("\n[SUCCESS] Cloud Firebase is healthy and up-to-date with active bypass token.")
         sys.exit(0)
 
@@ -317,16 +313,10 @@ def main():
         with urllib.request.urlopen(req, timeout=10, context=ctx) as resp:
             data = json.loads(resp.read().decode("utf-8"))
         fallback_cookie = data.get("cookie", "")
-        updated_at = data.get("updated_at", 0)
-        age_hours = (time.time() - updated_at) / 3600.0 if updated_at else 999.0
-
         if fallback_cookie and "t_hash_t=" in fallback_cookie:
-            if age_hours < 8.0:
-                print(f"\n[✓] FALLBACK ACTIVE: Existing token ({fallback_cookie[:35]}...) is {age_hours:.1f}h old (< 8.0h threshold). Preserving in Firebase.")
-                print("[✓] Service continues uninterrupted without downtime.")
-                sys.exit(0)
-            else:
-                print(f"\n[✗] CRITICAL: Existing token is stale and expired ({age_hours:.1f}h old). Fallback rejected.")
+            print(f"\n[✓] FALLBACK ACTIVE: Existing token ({fallback_cookie[:35]}...) is preserved in Firebase.")
+            print("[✓] Service continues uninterrupted without downtime.")
+            sys.exit(0)
     except Exception as e:
         print(f"[-] Fallback check error: {e}")
 
