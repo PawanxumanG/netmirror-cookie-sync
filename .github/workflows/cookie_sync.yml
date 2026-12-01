@@ -2,9 +2,9 @@ name: NetMirror Auto Cookie & Token Sync
 
 on:
   schedule:
-    # Runs every 4 hours at minute 17 (00:17, 04:17, 08:17, 12:17, 16:17, 20:17 UTC)
+    # Runs automatically every 4 hours (05:47, 09:47, 13:47, 17:47, 21:47, 01:47 IST)
     - cron: '17 */4 * * *'
-  workflow_dispatch: # Allows manual trigger from GitHub Web UI
+  workflow_dispatch: # Allows manual trigger from GitHub Actions tab
   push:
     branches:
       - main
@@ -33,21 +33,27 @@ jobs:
 
       - name: Install Dependencies & Playwright
         run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb
           python -m pip install --upgrade pip
           pip install playwright playwright-stealth
           playwright install --with-deps chromium
 
       - name: Run Cookie & TV Token Sync with Virtual Display
         run: |
-          sudo apt-get install -y xvfb
-          xvfb-run --auto-servernum python -u cookie_sync.py
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] || [ "${{ github.event_name }}" = "push" ]; then
+            xvfb-run --auto-servernum python -u cookie_sync.py --force
+          else
+            xvfb-run --auto-servernum python -u cookie_sync.py
+          fi
 
       - name: Update Timestamp & Prevent Inactivity Pause
         if: success()
         run: |
-          date -u +"%Y-%m-%d %H:%M:%S UTC" > last_sync.txt
+          TZ='Asia/Kolkata' date +"%Y-%m-%d %I:%M:%S %p IST" > last_sync.txt
           git config --global user.name "github-actions[bot]"
           git config --global user.email "github-actions[bot]@users.noreply.github.com"
+          git pull --rebase --autostash origin main || true
           git add last_sync.txt
           git commit -m "Auto-sync update [skip ci]" || echo "No changes to commit"
           git push || echo "Push skipped"
