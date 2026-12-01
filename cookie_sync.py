@@ -3,6 +3,7 @@
 NetMirror Cloud Cookie Sync (GitHub Actions Edition - Mobile Only)
 Runs on Ubuntu cloud runners via xvfb + Playwright to keep Firebase Realtime Database
 loaded with active, verified bypass cookies for the NetMirror Android Mobile APK.
+Includes automatic Playwright fallback when urllib hits HTTP 403 (Cloudflare).
 """
 
 import json
@@ -11,6 +12,7 @@ import re
 import ssl
 import sys
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 from datetime import datetime, timedelta, timezone
@@ -33,31 +35,6 @@ def get_ssl_context():
     return ssl._create_unverified_context()
 
 
-def test_cookie_validity(cookie_str):
-    """Verify that the cookie actually bypasses the ad/abuse wall on net52.cc."""
-    ctx = get_ssl_context()
-    req = urllib.request.Request(
-        "https://net52.cc/mobile/home?app=1",
-        headers={
-            "User-Agent": UA,
-            "X-Requested-With": APP_PKG,
-            "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-            "Cookie": cookie_str,
-        },
-    )
-    try:
-        with urllib.request.urlopen(req, timeout=15, context=ctx) as resp:
-            html = resp.read().decode("utf-8", errors="ignore")
-            if "data-addhash" not in html and len(html) > 5000:
-                print(f"[✓] Cookie validation passed! Verified clean response ({len(html)} bytes).")
-                return True
-            print(f"[✗] Cookie validation failed: ad wall still present or response too short ({len(html)} bytes).")
-            return False
-    except Exception as e:
-        print(f"[!] Cookie validation error: {e}")
-        return False
-
-
 def apply_playwright_stealth(page):
     """Apply stealth patches across both playwright-stealth v1 and v2 APIs."""
     try:
@@ -71,6 +48,97 @@ def apply_playwright_stealth(page):
         stealth_sync(page)
     except Exception:
         pass
+
+
+def fetch_html_with_playwright(url, cookie_str=None):
+    """Load a page using Playwright + Chromium inside xvfb when urllib gets 403."""
+    print(f"[*] Fetching {url} via Playwright browser fallback...")
+    try:
+        from playwright.sync_api import sync_playwright
+
+        is_linux = sys.platform.startswith("linux")
+        has_display = bool(os.environ.get("DISPLAY"))
+        use_headless = not (is_linux and has_display)
+
+        with sync_playwright() as p:
+            launch_args = [
+                "--disable-blink-features=AutomationControlled",
+                "--no-sandbox",
+                "--disable-setuid-sandbox",
+                "--disable-dev-shm-usage",
+            ]
+            browser = p.chromium.launch(headless=use_headless, args=launch_args)
+            try:
+                context = browser.new_context(
+                    user_agent=UA,
+                    extra_http_headers={"X-Requested-With": APP_PKG},
+                    viewport={"width": 1280, "height": 720},
+                )
+                if cookie_str and "t_hash_t=" in cookie_str:
+                    val = cookie_str.split("t_hash_t=")[1].split(";")[0].strip()
+                    context.add_cookies([{
+                        "name": "t_hash_t",
+                        "value": val,
+                        "domain": "net52.cc",
+                        "path": "/",
+                    }])
+
+                page = context.new_page()
+                apply_playwright_stealth(page)
+                page.goto(url, wait_until="domcontentloaded", timeout=25000)
+
+                for sec in range(15):
+                    time.sleep(1)
+                    try:
+                        title = (page.title() or "").strip()
+                        if sec >= 2 and "Just a moment" not in title and "Attention Required" not in title:
+                            break
+                    except Exception:
+                        pass
+
+                return page.content()
+            finally:
+                browser.close()
+    except Exception as e:
+        print(f"[-] Playwright HTML fetch error: {e}")
+        return None
+
+
+def test_cookie_validity(cookie_str):
+    """Verify that the cookie actually bypasses the ad/abuse wall on net52.cc."""
+    url = "https://net52.cc/mobile/home?app=1"
+    ctx = get_ssl_context()
+    req = urllib.request.Request(
+        url,
+        headers={
+            "User-Agent": UA,
+            "X-Requested-With": APP_PKG,
+            "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+            "Cookie": cookie_str,
+        },
+    )
+    html = None
+    try:
+        with urllib.request.urlopen(req, timeout=15, context=ctx) as resp:
+            html = resp.read().decode("utf-8", errors="ignore")
+    except urllib.error.HTTPError as e:
+        if e.code == 403:
+            print("[!] Cookie validation hit HTTP 403. Retrying via Playwright...")
+            html = fetch_html_with_playwright(url, cookie_str=cookie_str)
+        else:
+            print(f"[!] Cookie validation error: {e}")
+            return False
+    except Exception as e:
+        print(f"[!] Cookie validation error: {e}")
+        return False
+
+    if html and "data-addhash" not in html and len(html) > 5000:
+        print(f"[✓] Cookie validation passed! Verified clean response ({len(html)} bytes).")
+        return True
+
+    size = len(html) if html else 0
+    print(f"[✗] Cookie validation failed: ad wall still present or response too short ({size} bytes).")
+    return False
 
 
 def register_click_via_browser(userver_url):
@@ -128,10 +196,11 @@ def register_click_via_browser(userver_url):
 
 def sync_cookie_attempt():
     ctx = get_ssl_context()
+    home_url = "https://net52.cc/mobile/home?app=1"
     print("[1/4] Fetching NetMirror mobile home page to initiate verification session...")
 
     req = urllib.request.Request(
-        "https://net52.cc/mobile/home?app=1",
+        home_url,
         headers={
             "User-Agent": UA,
             "X-Requested-With": APP_PKG,
@@ -139,11 +208,23 @@ def sync_cookie_attempt():
         },
     )
 
+    html = None
     try:
         with urllib.request.urlopen(req, timeout=15, context=ctx) as resp:
             html = resp.read().decode("utf-8", errors="ignore")
+    except urllib.error.HTTPError as e:
+        if e.code == 403:
+            print("[-] Home page returned HTTP 403. Switching to Playwright browser fetch...")
+            html = fetch_html_with_playwright(home_url)
+        else:
+            print(f"[-] Failed to load home page: {e}")
+            return None
     except Exception as e:
         print(f"[-] Failed to load home page: {e}")
+        return None
+
+    if not html:
+        print("[-] Empty response from home page.")
         return None
 
     m = re.search(r'data-addhash=[\"\']([^\"\']+)[\"\']', html)
@@ -325,4 +406,4 @@ def main():
 
 if __name__ == "__main__":
     main()
-        
+    
