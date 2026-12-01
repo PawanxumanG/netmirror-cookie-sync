@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """
-NetMirror Cloud Cookie Sync (GitHub Actions Edition)
+NetMirror Cloud Cookie Sync (GitHub Actions Edition - Mobile Only)
 Runs on Ubuntu cloud runners via xvfb + Playwright to keep Firebase Realtime Database
-loaded with active, verified bypass cookies for NetMirror Android and Android TV APKs.
+loaded with active, verified bypass cookies for the NetMirror Android Mobile APK.
 """
 
 import json
@@ -21,7 +21,6 @@ if hasattr(sys.stdout, "reconfigure"):
 
 IST = timezone(timedelta(hours=5, minutes=30))
 FIREBASE_URL = "https://shinzoverseapk-default-rtdb.firebaseio.com/netmirror_cookie.json"
-TV_FIREBASE_URL = "https://shinzoverseapk-default-rtdb.firebaseio.com/netmirror_tv_token.json"
 UA = "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 /OS.Gatu v3.0"
 APP_PKG = "app.netmirror.netmirrornew"
 
@@ -235,11 +234,11 @@ def sync_cookie_attempt():
         print("[-] Candidate cookie failed validity check.")
         return None
 
-    # Step 4: Push to Firebase (Mobile & TV endpoints)
+    # Step 4: Push to Firebase (Mobile endpoint only)
     now_unix = int(time.time())
     readable_ist = get_ist_now()
 
-    print(f"[4/4] Pushing active cookie to Firebase: {FIREBASE_URL}...")
+    print(f"[4/4] Pushing active mobile cookie to Firebase: {FIREBASE_URL}...")
     payload = {
         "cookie": verified_cookie,
         "domain": "net52.cc",
@@ -260,33 +259,6 @@ def sync_cookie_attempt():
     except Exception as e:
         print(f"[-] Firebase Mobile update error: {e}")
         return None
-
-    # Step 5: Push TV Usertoken to Firebase for TV APK
-    try:
-        raw_val = (
-            verified_cookie.split("t_hash_t=")[1].split(";")[0].strip()
-            if "t_hash_t=" in verified_cookie
-            else verified_cookie
-        )
-        unquoted = urllib.parse.unquote(raw_val)
-        parts = unquoted.split("::")
-        tv_token = "::".join(parts[:4])
-
-        tv_payload = {
-            "usertoken": tv_token,
-            "updated_at": now_unix,
-            "updated_at_readable": readable_ist,
-        }
-        tv_req = urllib.request.Request(
-            TV_FIREBASE_URL,
-            data=json.dumps(tv_payload).encode("utf-8"),
-            headers={"Content-Type": "application/json"},
-        )
-        tv_req.get_method = lambda: "PUT"
-        with urllib.request.urlopen(tv_req, timeout=15, context=ctx) as tv_resp:
-            print(f"[+] Firebase TV Usertoken ({tv_token}) updated successfully (HTTP {tv_resp.status}) at {readable_ist}!")
-    except Exception as e:
-        print(f"[-] Firebase TV update warning: {e}")
 
     return verified_cookie
 
@@ -318,12 +290,12 @@ def check_existing_firebase_cookie(max_age_hours=2.0):
 
 def main():
     force_sync = "--force" in sys.argv
-    print(f"=== NetMirror Cloud Cookie & Token Sync Starting @ {get_ist_now()} ===")
+    print(f"=== NetMirror Cloud Mobile Cookie Sync Starting @ {get_ist_now()} ===")
 
     if force_sync:
         print("[*] Force flag detected. Bypassing 2-hour freshness check...")
     elif check_existing_firebase_cookie(max_age_hours=2.0):
-        print("\n[SUCCESS] Cloud Firebase is healthy and up-to-date with active bypass token.")
+        print("\n[SUCCESS] Cloud Firebase is healthy and up-to-date with active mobile bypass token.")
         sys.exit(0)
 
     max_retries = 3
@@ -331,7 +303,7 @@ def main():
         print(f"\n--- Sync Attempt {attempt}/{max_retries} ---")
         cookie = sync_cookie_attempt()
         if cookie:
-            print(f"\n[SUCCESS] Active bypass cookie & TV token stored in Firebase: {cookie}")
+            print(f"\n[SUCCESS] Active mobile bypass cookie stored in Firebase: {cookie}")
             sys.exit(0)
         print(f"[!] Attempt {attempt} failed, waiting 5 seconds before retry...")
         time.sleep(5)
@@ -353,3 +325,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+        
