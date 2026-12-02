@@ -48,6 +48,7 @@
             return;
         }
         const addhash = hashMatch[1];
+        window.NMBridge.log("Got addhash: " + addhash);
 
         const vsiteMatch = homeRes.body.match(/var\s+Vsite2\s*=\s*["']([^"']+)["']/);
         const vsite = vsiteMatch ? vsiteMatch[1].trim() : "userver";
@@ -77,6 +78,7 @@
                 })
             );
             const vRes = JSON.parse(vRaw);
+            window.NMBridge.log("Poll #" + (i + 1) + ": " + (vRes.body || "").trim());
             if (vRes.body && vRes.body.includes("All Done") && vRes.cookie) {
                 verifiedCookie = vRes.cookie;
                 break;
