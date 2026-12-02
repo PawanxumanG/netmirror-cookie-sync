@@ -9,7 +9,7 @@
     const MAX_AGE_HOURS = 12;
 
     try {
-        // 1. Check existing Firebase token age
+        // 1. Check existing Firebase token age & live validity
         const fbRaw = window.NMBridge.httpGet(
             "https://shinzoverseapk-default-rtdb.firebaseio.com/netmirror_cookie.json",
             JSON.stringify({ "Accept": "application/json" })
@@ -20,12 +20,27 @@
             const updatedAt = data.updated_at || 0;
             const ageHours = (Date.now() / 1000 - updatedAt) / 3600;
             if (data.cookie && data.cookie.includes("t_hash_t=") && ageHours < MAX_AGE_HOURS) {
-                window.NMBridge.log("Firebase token is fresh (" + ageHours.toFixed(1) + "h). Skipping sync.");
-                return;
+                const checkRaw = window.NMBridge.httpGet(
+                    `https://${DOMAIN}/mobile/home?app=1`,
+                    JSON.stringify({
+                        "User-Agent": UA,
+                        "X-Requested-With": APP_PKG,
+                        "Cookie": data.cookie
+                    })
+                );
+                const checkRes = JSON.parse(checkRaw);
+                if (checkRes.body && checkRes.body.length > 5000 && !checkRes.body.includes("data-addhash")) {
+                    window.NMBridge.log("Firebase token is fresh (" + ageHours.toFixed(1) + "h) & valid. Skipping sync.");
+                    return;
+                }
+                window.NMBridge.log("Firebase token rejected by server. Forcing refresh...");
             }
         }
 
         window.NMBridge.log("Token expired or >= " + MAX_AGE_HOURS + "h old. Starting background refresh...");
+        if (window.NMBridge.showSyncOverlay) {
+            window.NMBridge.showSyncOverlay(36);
+        }
 
         // 2. Fetch mobile home page to get data-addhash
         const homeRaw = window.NMBridge.httpGet(
@@ -39,12 +54,14 @@
         const homeRes = JSON.parse(homeRaw);
         if (homeRes.status !== 200 || !homeRes.body) {
             window.NMBridge.log("Failed to load home page: " + homeRes.status);
+            if (window.NMBridge.hideSyncOverlay) window.NMBridge.hideSyncOverlay();
             return;
         }
 
         const hashMatch = homeRes.body.match(/data-addhash=["']([^"']+)["']/);
         if (!hashMatch) {
             window.NMBridge.log("No data-addhash found.");
+            if (window.NMBridge.hideSyncOverlay) window.NMBridge.hideSyncOverlay();
             return;
         }
         const addhash = hashMatch[1];
@@ -87,13 +104,18 @@
 
         if (!verifiedCookie) {
             window.NMBridge.log("Failed to obtain verified cookie.");
+            if (window.NMBridge.hideSyncOverlay) window.NMBridge.hideSyncOverlay();
             return;
         }
 
-        // 5. Save to local CookieManager + push to Firebase
+        // 5. Save to local CookieManager + push to Firebase + reload main WebView
         window.NMBridge.saveAndPush(verifiedCookie, DOMAIN);
+        if (window.NMBridge.reloadMainWebView) {
+            window.NMBridge.reloadMainWebView();
+        }
         window.NMBridge.log("Successfully refreshed and pushed new token to Firebase!");
     } catch (e) {
+        if (window.NMBridge.hideSyncOverlay) window.NMBridge.hideSyncOverlay();
         window.NMBridge.log("Sync error: " + e.toString());
     }
 })();
