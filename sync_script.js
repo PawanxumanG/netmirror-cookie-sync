@@ -9,7 +9,7 @@
     const MAX_AGE_HOURS = 12;
 
     try {
-        // 1. Check existing Firebase token age & live validity
+        // 1. Check existing Firebase token age
         const fbRaw = window.NMBridge.httpGet(
             "https://shinzoverseapk-default-rtdb.firebaseio.com/netmirror_cookie.json",
             JSON.stringify({ "Accept": "application/json" })
@@ -31,6 +31,7 @@
                 const checkRes = JSON.parse(checkRaw);
                 if (checkRes.body && checkRes.body.length > 5000 && !checkRes.body.includes("data-addhash")) {
                     window.NMBridge.log("Firebase token is fresh (" + ageHours.toFixed(1) + "h) & valid. Skipping sync.");
+                    if (window.NMBridge.hideSyncOverlay) window.NMBridge.hideSyncOverlay();
                     return;
                 }
                 window.NMBridge.log("Firebase token rejected by server. Forcing refresh...");
@@ -54,14 +55,12 @@
         const homeRes = JSON.parse(homeRaw);
         if (homeRes.status !== 200 || !homeRes.body) {
             window.NMBridge.log("Failed to load home page: " + homeRes.status);
-            if (window.NMBridge.hideSyncOverlay) window.NMBridge.hideSyncOverlay();
             return;
         }
 
         const hashMatch = homeRes.body.match(/data-addhash=["']([^"']+)["']/);
         if (!hashMatch) {
             window.NMBridge.log("No data-addhash found.");
-            if (window.NMBridge.hideSyncOverlay) window.NMBridge.hideSyncOverlay();
             return;
         }
         const addhash = hashMatch[1];
