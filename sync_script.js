@@ -65,7 +65,7 @@
         // 4. Poll verify2.php until "All Done"
         let verifiedCookie = null;
         for (let i = 0; i < 25; i++) {
-            await new Promise(r => setTimeout(r, 2500));
+            window.NMBridge.sleep(2500);
             const vRaw = window.NMBridge.httpPost(
                 `https://${DOMAIN}/mobile/verify2.php`,
                 `verify=${encodeURIComponent(addhash)}`,
