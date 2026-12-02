@@ -101,8 +101,20 @@
             }
         }
 
-        if (!verifiedCookie) {
-            window.NMBridge.log("Failed to obtain verified cookie.");
+        if (!verifiedCookie || verifiedCookie.includes("t_hash_t=%3A%3A") || verifiedCookie.includes("t_hash_t=::")) {
+            window.NMBridge.log("Failed to obtain valid cookie (empty or rate-limited).");
+            if (window.NMBridge.hideSyncOverlay) window.NMBridge.hideSyncOverlay();
+            return;
+        }
+
+        // Validate candidate cookie before saving to Firebase
+        const valRaw = window.NMBridge.httpGet(
+            `https://${DOMAIN}/mobile/home?app=1`,
+            JSON.stringify({ "User-Agent": UA, "X-Requested-With": APP_PKG, "Cookie": verifiedCookie })
+        );
+        const valRes = JSON.parse(valRaw);
+        if (!valRes.body || valRes.body.length <= 5000 || valRes.body.includes("data-addhash")) {
+            window.NMBridge.log("Candidate cookie failed live validation. Not pushing to Firebase.");
             if (window.NMBridge.hideSyncOverlay) window.NMBridge.hideSyncOverlay();
             return;
         }
