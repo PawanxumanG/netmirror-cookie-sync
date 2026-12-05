@@ -72,12 +72,18 @@
         const quryMatch = homeRes.body.match(/var\s+Qury\s*=\s*["']([^"']+)["']/);
         const qury = quryMatch ? quryMatch[1].trim() : "ffr455";
 
-        // 3. Register ad click with userver
+        // 3. Register ad click with userver (with WebView fallback if 403 Cloudflare)
         const userverUrl = `https://${vsite}.${DOMAIN}/?${qury}=${encodeURIComponent(addhash)}&a=y&t=${Date.now() / 1000}`;
-        window.NMBridge.httpGet(userverUrl, JSON.stringify({
+        const pingRaw = window.NMBridge.httpGet(userverUrl, JSON.stringify({
             "User-Agent": UA,
             "Referer": `https://${DOMAIN}/`
         }));
+        const pingRes = JSON.parse(pingRaw);
+        if (pingRes.status === 403 && window.NMBridge.openInWebView) {
+            window.NMBridge.log("Userver returned 403. Opening in real WebView...");
+            window.NMBridge.openInWebView(userverUrl);
+            window.NMBridge.sleep(4000);
+        }
 
         // 4. Poll verify2.php until "All Done"
         let verifiedCookie = null;
