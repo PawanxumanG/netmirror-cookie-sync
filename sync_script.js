@@ -40,7 +40,7 @@
 
         window.NMBridge.log("Token expired or >= " + MAX_AGE_HOURS + "h old. Starting background refresh...");
         if (window.NMBridge.showSyncOverlay) {
-            window.NMBridge.showSyncOverlay(36);
+            window.NMBridge.showSyncOverlay(40);
         }
 
         // 2. Fetch mobile home page to get data-addhash
