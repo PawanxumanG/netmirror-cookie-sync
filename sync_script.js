@@ -9,6 +9,12 @@
     const APP_PKG = "app.netmirror.netmirrornew";
     const MAX_AGE_HOURS = 12;
 
+    function setProgress(title, sub, pct) {
+        if (window.NMBridge.updateSyncProgress) {
+            window.NMBridge.updateSyncProgress(title, sub, pct, activeDomain);
+        }
+    }
+
     try {
         // 1. Check existing Firebase token age
         const fbRaw = window.NMBridge.httpGet(
@@ -44,6 +50,7 @@
         if (window.NMBridge.showSyncOverlay) {
             window.NMBridge.showSyncOverlay(40);
         }
+        setProgress("Checking Access...", "Connecting to NetMirror servers \u2022 ~38s", 12);
 
         // 2. Fetch mobile home page to get data-addhash (handle 301/302 domain rotation)
         activeDomain = DOMAIN;
@@ -86,6 +93,7 @@
         }
         const addhash = hashMatch[1];
         window.NMBridge.log("Got addhash: " + addhash);
+        setProgress("Connecting to Servers...", "Preparing ad-free HD session \u2022 ~35s", 24);
 
         const vsiteMatch = homeRes.body.match(/var\s+Vsite2\s*=\s*["']([^"']+)["']/);
         const vsite = vsiteMatch ? vsiteMatch[1].trim() : "userver";
@@ -102,6 +110,7 @@
         const pingRes = JSON.parse(pingRaw);
         if (pingRes.status === 403 && window.NMBridge.openInWebView) {
             window.NMBridge.log("Userver returned 403. Opening in real WebView...");
+            setProgress("Browser Check Needed", "Finishing quick security check...", 30);
             window.NMBridge.openInWebView(userverUrl);
             window.NMBridge.sleep(4000);
         }
@@ -109,6 +118,9 @@
         // 4. Poll verify2.php until "All Done"
         let verifiedCookie = null;
         for (let i = 0; i < 25; i++) {
+            const pct = Math.min(90, 32 + Math.round((i / 14) * 58));
+            const eta = Math.max(2, Math.round((13 - i) * 2.5));
+            setProgress("Unlocking HD Servers...", "Bypassing ads & syncing stream \u2022 ~" + eta + "s", pct);
             window.NMBridge.sleep(2500);
             const vRaw = window.NMBridge.httpPost(
                 `https://${activeDomain}/mobile/verify2.php`,
@@ -135,6 +147,7 @@
         }
 
         // Validate candidate cookie before saving to Firebase
+        setProgress("Almost Ready...", "Finalizing HD playback...", 95);
         const valRaw = window.NMBridge.httpGet(
             `https://${activeDomain}/mobile/home?app=1`,
             JSON.stringify({ "User-Agent": UA, "X-Requested-With": APP_PKG, "Cookie": verifiedCookie })
@@ -148,6 +161,8 @@
 
         // 5. Save to local CookieManager + push to Firebase + reload main WebView
         window.NMBridge.saveAndPush(verifiedCookie, activeDomain);
+        setProgress("Stream Ready!", "Ad-Free \u2022 Enjoy NetMirror", 100);
+        window.NMBridge.sleep(600);
         if (window.NMBridge.reloadMainWebView) {
             window.NMBridge.reloadMainWebView();
         }
