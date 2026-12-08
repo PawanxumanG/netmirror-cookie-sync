@@ -12,7 +12,7 @@
     try {
         // 1. Check existing Firebase token age
         const fbRaw = window.NMBridge.httpGet(
-            "https://shinzoverseapk-default-rtdb.firebaseio.com/netmirror_cookie.json",
+            "https://netmirror-cookie-default-rtdb.firebaseio.com/netmirror_cookie.json",
             JSON.stringify({ "Accept": "application/json" })
         );
         const fbRes = JSON.parse(fbRaw);
