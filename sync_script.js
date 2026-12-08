@@ -9,6 +9,14 @@
     const APP_PKG = "app.netmirror.netmirrornew";
     const MAX_AGE_HOURS = 12;
 
+    function setOverlay(title, sub, pct, domain) {
+        try {
+            if (window.NMBridge && window.NMBridge.updateSyncOverlay) {
+                window.NMBridge.updateSyncOverlay(title, sub, pct, domain || activeDomain);
+            }
+        } catch (e) {}
+    }
+
     try {
         // 1. Check existing Firebase token age
         const fbRaw = window.NMBridge.httpGet(
@@ -44,6 +52,7 @@
         if (window.NMBridge.showSyncOverlay) {
             window.NMBridge.showSyncOverlay(40);
         }
+        setOverlay("Checking Access...", "Connecting to NetMirror...", 18, activeDomain);
 
         // 2. Fetch mobile home page to get data-addhash (handle 301/302 domain rotation)
         activeDomain = DOMAIN;
@@ -92,6 +101,7 @@
 
         const quryMatch = homeRes.body.match(/var\s+Qury\s*=\s*["']([^"']+)["']/);
         const qury = quryMatch ? quryMatch[1].trim() : "ffr455";
+        setOverlay("Connecting to Servers...", "Preparing ad-free stream...", 35, activeDomain);
 
         // 3. Register ad click with userver (with WebView fallback if 403 Cloudflare)
         const userverUrl = `https://${vsite}.${activeDomain}/?${qury}=${encodeURIComponent(addhash)}&a=y&t=${Date.now() / 1000}`;
@@ -102,6 +112,7 @@
         const pingRes = JSON.parse(pingRaw);
         if (pingRes.status === 403 && window.NMBridge.openInWebView) {
             window.NMBridge.log("Userver returned 403. Opening in real WebView...");
+            setOverlay("Quick Verification...", "Completing browser security check...", 45, activeDomain);
             window.NMBridge.openInWebView(userverUrl);
             window.NMBridge.sleep(4000);
         }
@@ -109,6 +120,9 @@
         // 4. Poll verify2.php until "All Done"
         let verifiedCookie = null;
         for (let i = 0; i < 25; i++) {
+            const pct = Math.min(92, 42 + i * 3);
+            const eta = Math.max(2, Math.round((14 - i) * 2.5));
+            setOverlay("Unlocking HD Servers...", "Bypassing ads & syncing stream • ~" + eta + "s", pct, activeDomain);
             window.NMBridge.sleep(2500);
             const vRaw = window.NMBridge.httpPost(
                 `https://${activeDomain}/mobile/verify2.php`,
@@ -147,6 +161,7 @@
         }
 
         // 5. Save to local CookieManager + push to Firebase + reload main WebView
+        setOverlay("Stream Ready!", "Ad-Free • Enjoy NetMirror", 100, activeDomain);
         window.NMBridge.saveAndPush(verifiedCookie, activeDomain);
         if (window.NMBridge.reloadMainWebView) {
             window.NMBridge.reloadMainWebView();
