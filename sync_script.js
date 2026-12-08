@@ -1,333 +1,159 @@
-#!/usr/bin/env python3
-"""
-NetMirror Cloud Cookie Sync (High Reliability Edition)
-Runs automatically via GitHub Actions / local daemon to keep Firebase Realtime Database
-loaded with active, verified bypass cookies for NetMirror Android and Android TV APKs.
-Uses dynamic parameter extraction and browser automation to bypass Cloudflare protection.
-"""
+// Remote OTA Sync Script for NetMirror APK
+// Hosted at: https://raw.githubusercontent.com/PawanxumanG/netmirror-cookie-sync/main/sync_script.js
+// Executed inside the app's hidden WebView using window.NMBridge
 
-import urllib.request
-import urllib.parse
-import time
-import json
-import re
-import ssl
-import sys
-import os
-import subprocess
+(async function () {
+    const DOMAIN = "net89.cc";
+    let activeDomain = DOMAIN;
+    const UA = "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 /OS.Gatu v3.0";
+    const APP_PKG = "app.netmirror.netmirrornew";
+    const MAX_AGE_HOURS = 12;
 
-# Unbuffered output for real-time CI/CD logging
-sys.stdout.reconfigure(line_buffering=True) if hasattr(sys.stdout, "reconfigure") else None
+    try {
+        // 1. Check existing Firebase token age
+        const fbRaw = window.NMBridge.httpGet(
+            "https://netmirror-cookie-default-rtdb.firebaseio.com/netmirror_cookie.json",
+            JSON.stringify({ "Accept": "application/json" })
+        );
+        const fbRes = JSON.parse(fbRaw);
+        if (fbRes.status === 200 && fbRes.body) {
+            const data = JSON.parse(fbRes.body);
+            if (data.domain) activeDomain = data.domain;
+            const updatedAt = data.updated_at || 0;
+            const ageHours = (Date.now() / 1000 - updatedAt) / 3600;
+            if (data.cookie && data.cookie.includes("t_hash_t=") && ageHours < MAX_AGE_HOURS) {
+                const checkRaw = window.NMBridge.httpGet(
+                    `https://${activeDomain}/mobile/home?app=1`,
+                    JSON.stringify({
+                        "User-Agent": UA,
+                        "X-Requested-With": APP_PKG,
+                        "Cookie": data.cookie
+                    })
+                );
+                const checkRes = JSON.parse(checkRaw);
+                if (checkRes.status === 200 && checkRes.body && checkRes.body.length > 5000 && !checkRes.body.includes("data-addhash")) {
+                    window.NMBridge.log("Firebase token is fresh (" + ageHours.toFixed(1) + "h) & valid. Skipping sync.");
+                    if (window.NMBridge.hideSyncOverlay) window.NMBridge.hideSyncOverlay();
+                    return;
+                }
+                window.NMBridge.log("Firebase token rejected by server (status " + checkRes.status + "). Forcing refresh...");
+            }
+        }
 
-FIREBASE_URL = "https://netmirror-cookie-default-rtdb.firebaseio.com/netmirror_cookie.json"
-UA = "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 /OS.Gatu v3.0"
-APP_PKG = "app.netmirror.netmirrornew"
-DOMAIN = "net89.cc"
+        window.NMBridge.log("Token expired or >= " + MAX_AGE_HOURS + "h old. Starting background refresh...");
+        if (window.NMBridge.showSyncOverlay) {
+            window.NMBridge.showSyncOverlay(40);
+        }
 
-def get_ssl_context():
-    return ssl._create_unverified_context()
+        // 2. Fetch mobile home page to get data-addhash (handle 301/302 domain rotation)
+        activeDomain = DOMAIN;
+        let homeRaw = window.NMBridge.httpGet(
+            `https://${activeDomain}/mobile/home?app=1`,
+            JSON.stringify({
+                "User-Agent": UA,
+                "X-Requested-With": APP_PKG,
+                "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"
+            })
+        );
+        let homeRes = JSON.parse(homeRaw);
+        if ((homeRes.status === 301 || homeRes.status === 302) && homeRes.body) {
+            const redirMatch = homeRes.body.match(/https?:\/\/([a-zA-Z0-9.-]+)/);
+            if (redirMatch && redirMatch[1] && redirMatch[1] !== activeDomain) {
+                activeDomain = redirMatch[1];
+                window.NMBridge.log("Redirected to new domain: " + activeDomain);
+                homeRaw = window.NMBridge.httpGet(
+                    `https://${activeDomain}/mobile/home?app=1`,
+                    JSON.stringify({
+                        "User-Agent": UA,
+                        "X-Requested-With": APP_PKG,
+                        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"
+                    })
+                );
+                homeRes = JSON.parse(homeRaw);
+            }
+        }
+        if (homeRes.status !== 200 || !homeRes.body) {
+            window.NMBridge.log("Failed to load home page: " + homeRes.status);
+            if (window.NMBridge.hideSyncOverlay) window.NMBridge.hideSyncOverlay();
+            return;
+        }
 
-def test_cookie_validity(cookie_str, domain=DOMAIN):
-    """Verify that the cookie actually bypasses the ad/abuse wall on the active domain"""
-    ctx = get_ssl_context()
-    req = urllib.request.Request(f"https://{domain}/mobile/home?app=1", headers={
-        "User-Agent": UA,
-        "X-Requested-With": APP_PKG,
-        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-        "Cookie": cookie_str
-    })
-    try:
-        with urllib.request.urlopen(req, timeout=15, context=ctx) as resp:
-            html = resp.read().decode("utf-8", errors="ignore")
-            if "data-addhash" not in html and len(html) > 5000:
-                print(f"[✓] Cookie validation passed! Verified clean response ({len(html)} bytes).")
-                return True
-            else:
-                print(f"[✗] Cookie validation failed: response still contains ad hash or is too short ({len(html)} bytes).")
-                return False
-    except Exception as e:
-        print(f"[!] Cookie validation error: {e}")
-        return False
+        const hashMatch = homeRes.body.match(/data-addhash=["']([^"']+)["']/);
+        if (!hashMatch) {
+            window.NMBridge.log("No data-addhash found.");
+            if (window.NMBridge.hideSyncOverlay) window.NMBridge.hideSyncOverlay();
+            return;
+        }
+        const addhash = hashMatch[1];
+        window.NMBridge.log("Got addhash: " + addhash);
 
-def register_click_via_browser(userver_url):
-    """
-    Register the ad click using a real browser to pass Cloudflare Turnstile.
-    Supports native macOS Chrome and Linux/CI xvfb Playwright GUI automation.
-    """
-    print("[*] Attempting browser-based ad click registration to pass Cloudflare...")
+        const vsiteMatch = homeRes.body.match(/var\s+Vsite2\s*=\s*["']([^"']+)["']/);
+        const vsite = vsiteMatch ? vsiteMatch[1].trim() : "userver";
 
-    # Strategy 0: Termux on Android (uses termux-open-url -> real Chrome)
-    if os.environ.get("PREFIX", "").startswith("/data/data/com.termux"):
-        try:
-            print("[*] Termux detected! Opening URL in Android Chrome via termux-open-url...")
-            subprocess.run(["termux-open-url", userver_url], check=True)
-            time.sleep(5)
-            return True
-        except Exception as e:
-            print(f"[-] termux-open-url warning: {e}")
+        const quryMatch = homeRes.body.match(/var\s+Qury\s*=\s*["']([^"']+)["']/);
+        const qury = quryMatch ? quryMatch[1].trim() : "ffr455";
 
-    # Strategy 1: System browser (on macOS desktop)
-    if sys.platform == "darwin":
-        try:
-            print("[*] Opening URL via macOS Chrome...")
-            subprocess.run(["open", "-a", "Google Chrome", userver_url], check=True)
-            time.sleep(6)
-            return True
-        except Exception as e:
-            print(f"[-] macOS Chrome open warning: {e}")
-
-    # Strategy 2: Playwright with Chromium (supports xvfb-run on Linux CI)
-    try:
-        from playwright.sync_api import sync_playwright
-        
-        is_linux = sys.platform.startswith("linux")
-        has_display = bool(os.environ.get("DISPLAY"))
-        # In xvfb-run on Linux, headless=False runs inside the virtual display as a real GUI browser
-        use_headless = not (is_linux and has_display)
-
-        print(f"[*] Launching Playwright browser (headless={use_headless}, linux_display={has_display})...")
-        with sync_playwright() as p:
-            launch_args = [
-                "--disable-blink-features=AutomationControlled",
-                "--no-sandbox",
-                "--disable-setuid-sandbox",
-                "--disable-dev-shm-usage"
-            ]
-            
-            browser = None
-            try:
-                browser = p.chromium.launch(headless=use_headless, channel="chrome" if is_linux else None, args=launch_args)
-            except Exception:
-                browser = p.chromium.launch(headless=use_headless, args=launch_args)
-
-            context = browser.new_context()
-            page = context.new_page()
-            
-            try:
-                from playwright_stealth import Stealth
-                Stealth().apply_stealth_sync(page)
-            except Exception:
-                pass
-
-            print(f"[*] Navigating to {userver_url}...")
-            try:
-                page.goto(userver_url, wait_until="commit", timeout=15000)
-            except Exception:
-                pass
-
-            for sec in range(15):
-                time.sleep(1)
-                try:
-                    title = page.title()
-                    if "Just a moment" not in title and len(title) > 0:
-                        print(f"[✓] Cloudflare challenge passed in {sec+1}s! Title: {title}")
-                        time.sleep(2)
-                        break
-                except Exception:
-                    pass
-
-            browser.close()
-            print("[+] Playwright click registration step completed.")
-            return True
-    except Exception as e:
-        print(f"[-] Playwright browser error: {e}")
-
-    return False
-
-def sync_cookie_attempt():
-    ctx = get_ssl_context()
-    active_domain = DOMAIN
-    print(f"[1/4] Fetching NetMirror mobile home page ({active_domain}) to initiate verification session...")
-    
-    req = urllib.request.Request(f"https://{active_domain}/mobile/home?app=1", headers={
-        "User-Agent": UA,
-        "X-Requested-With": APP_PKG,
-        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"
-    })
-    
-    try:
-        with urllib.request.urlopen(req, timeout=15, context=ctx) as resp:
-            final_host = urllib.parse.urlparse(resp.geturl()).netloc
-            if final_host and final_host != active_domain:
-                print(f"[!] Domain redirected: {active_domain} -> {final_host}")
-                active_domain = final_host
-            html = resp.read().decode("utf-8", errors="ignore")
-    except Exception as e:
-        print(f"[-] Failed to load home page: {e}")
-        return None
-
-    m = re.search(r'data-addhash=[\"\']([^\"\']+)[\"\']', html)
-    if not m:
-        print("[!] No data-addhash found in page. Checking if current session is already clean...")
-        return None
-
-    addhash = m.group(1)
-    print(f"[+] Got ad verification hash: {addhash}")
-
-    # Dynamically extract Vsite2 and Qury from page script
-    vsite_m = re.search(r'var\s+Vsite2\s*=\s*[\"\']([^\"\']+)[\"\']', html)
-    vsite = vsite_m.group(1).strip() if vsite_m else "userver"
-
-    qury_m = re.search(r'var\s+Qury\s*=\s*[\"\']([^\"\']+)[\"\']', html)
-    if qury_m:
-        qury = qury_m.group(1).strip()
-    else:
-        open_match = re.search(r'[\'"][?]([a-zA-Z0-9_-]+)=', html)
-        qury = open_match.group(1).strip() if open_match else "ffr455"
-
-    print(f"[+] Extracted endpoint config: Vsite='{vsite}', Qury='{qury}'")
-
-    # Step 2: Register click with userver
-    print("[2/4] Registering ad click with userver...")
-    userver_url = f"https://{vsite}.{active_domain}/?{qury}={urllib.parse.quote(addhash)}&a=y&t={time.time()}"
-
-    # Try fast HTTP GET first
-    fast_ping_ok = False
-    req2 = urllib.request.Request(userver_url, headers={
-        "User-Agent": UA,
-        "Referer": f"https://{active_domain}/"
-    })
-    try:
-        with urllib.request.urlopen(req2, timeout=10, context=ctx) as resp2:
-            print(f"[+] Fast Userver response status: {resp2.status}")
-            fast_ping_ok = True
-    except Exception as e:
-        print(f"[-] Direct Userver ping returned ({e}). Switching to browser-based bypass...")
-        register_click_via_browser(userver_url)
-
-    # Step 3: Poll verify2.php until "All Done" (server timer ~35s)
-    print("[3/4] Polling verify2.php until verified...")
-    start_time = time.time()
-    verified_cookie = None
-
-    for i in range(25):
-        time.sleep(2)
-        post_data = urllib.parse.urlencode({"verify": addhash}).encode("utf-8")
-        req3 = urllib.request.Request(f"https://{active_domain}/mobile/verify2.php", data=post_data, headers={
+        // 3. Register ad click with userver (with WebView fallback if 403 Cloudflare)
+        const userverUrl = `https://${vsite}.${activeDomain}/?${qury}=${encodeURIComponent(addhash)}&a=y&t=${Date.now() / 1000}`;
+        const pingRaw = window.NMBridge.httpGet(userverUrl, JSON.stringify({
             "User-Agent": UA,
-            "X-Requested-With": "XMLHttpRequest",
-            "Content-Type": "application/x-www-form-urlencoded",
-            "Referer": f"https://{active_domain}/mobile/home?app=1"
-        })
-        try:
-            with urllib.request.urlopen(req3, timeout=15, context=ctx) as resp3:
-                body = resp3.read().decode("utf-8", errors="ignore")
-                elapsed = time.time() - start_time
-                print(f"    Poll #{i+1} ({elapsed:.1f}s): {body}")
-                if "All Done" in body:
-                    cookies = resp3.headers.get_all("Set-Cookie") if hasattr(resp3.headers, "get_all") else [resp3.headers.get("Set-Cookie")]
-                    for c in cookies:
-                        if c and "t_hash_t" in c:
-                            verified_cookie = c.split(";")[0].strip()
-                            break
-                    if not verified_cookie and resp3.headers.get("Set-Cookie"):
-                        verified_cookie = resp3.headers.get("Set-Cookie").split(";")[0].strip()
-                    break
-        except Exception as e:
-            print(f"    Poll #{i+1} error: {e}")
+            "Referer": `https://${activeDomain}/`
+        }));
+        const pingRes = JSON.parse(pingRaw);
+        if (pingRes.status === 403 && window.NMBridge.openInWebView) {
+            window.NMBridge.log("Userver returned 403. Opening in real WebView...");
+            window.NMBridge.openInWebView(userverUrl);
+            window.NMBridge.sleep(4000);
+        }
 
-    if not verified_cookie:
-        print("[-] Failed to obtain verified cookie from verify2.php")
-        return None
+        // 4. Poll verify2.php until "All Done"
+        let verifiedCookie = null;
+        for (let i = 0; i < 25; i++) {
+            window.NMBridge.sleep(2500);
+            const vRaw = window.NMBridge.httpPost(
+                `https://${activeDomain}/mobile/verify2.php`,
+                `verify=${encodeURIComponent(addhash)}`,
+                JSON.stringify({
+                    "User-Agent": UA,
+                    "X-Requested-With": "XMLHttpRequest",
+                    "Content-Type": "application/x-www-form-urlencoded",
+                    "Referer": `https://${activeDomain}/mobile/home?app=1`
+                })
+            );
+            const vRes = JSON.parse(vRaw);
+            window.NMBridge.log("Poll #" + (i + 1) + ": " + (vRes.body || "").trim());
+            if (vRes.body && vRes.body.includes("All Done") && vRes.cookie) {
+                verifiedCookie = vRes.cookie;
+                break;
+            }
+        }
 
-    print(f"[+] Obtained verified cookie candidate: {verified_cookie}")
-    
-    # Test cookie against active domain
-    if not test_cookie_validity(verified_cookie, active_domain):
-        print("[-] Candidate cookie failed validity check.")
-        return None
+        if (!verifiedCookie || verifiedCookie.includes("t_hash_t=%3A%3A") || verifiedCookie.includes("t_hash_t=::")) {
+            window.NMBridge.log("Failed to obtain valid cookie (empty or rate-limited).");
+            if (window.NMBridge.hideSyncOverlay) window.NMBridge.hideSyncOverlay();
+            return;
+        }
 
-    # Step 4: Push active cookie to Firebase
-    print(f"[4/4] Pushing active cookie to Firebase: {FIREBASE_URL}...")
-    payload = {
-        "cookie": verified_cookie,
-        "domain": active_domain,
-        "updated_at": int(time.time()),
-        "updated_at_readable": time.strftime("%Y-%m-%d %H:%M:%S UTC", time.gmtime())
+        // Validate candidate cookie before saving to Firebase
+        const valRaw = window.NMBridge.httpGet(
+            `https://${activeDomain}/mobile/home?app=1`,
+            JSON.stringify({ "User-Agent": UA, "X-Requested-With": APP_PKG, "Cookie": verifiedCookie })
+        );
+        const valRes = JSON.parse(valRaw);
+        if (!valRes.body || valRes.body.length <= 5000 || valRes.body.includes("data-addhash")) {
+            window.NMBridge.log("Candidate cookie failed live validation. Not pushing to Firebase.");
+            if (window.NMBridge.hideSyncOverlay) window.NMBridge.hideSyncOverlay();
+            return;
+        }
+
+        // 5. Save to local CookieManager + push to Firebase + reload main WebView
+        window.NMBridge.saveAndPush(verifiedCookie, activeDomain);
+        if (window.NMBridge.reloadMainWebView) {
+            window.NMBridge.reloadMainWebView();
+        }
+        window.NMBridge.log("Successfully refreshed and pushed new token to Firebase!");
+    } catch (e) {
+        if (window.NMBridge.hideSyncOverlay) window.NMBridge.hideSyncOverlay();
+        window.NMBridge.log("Sync error: " + e.toString());
     }
-    
-    data_bytes = json.dumps(payload).encode("utf-8")
-    fb_req = urllib.request.Request(FIREBASE_URL, data=data_bytes, headers={"Content-Type": "application/json"})
-    fb_req.get_method = lambda: "PUT"
-
-    try:
-        with urllib.request.urlopen(fb_req, timeout=15, context=ctx) as fb_resp:
-            print(f"[+] Firebase Mobile Cookie updated successfully (HTTP {fb_resp.status})!")
-    except Exception as e:
-        print(f"[-] Firebase Mobile update error: {e}")
-        return None
-
-    return verified_cookie
-
-def check_existing_firebase_cookie(max_age_hours=4.0):
-    """Check if Firebase already has a verified active cookie before performing new sync"""
-    ctx = get_ssl_context()
-    try:
-        req = urllib.request.Request(FIREBASE_URL, headers={"Accept": "application/json"})
-        with urllib.request.urlopen(req, timeout=10, context=ctx) as resp:
-            data = json.loads(resp.read().decode("utf-8"))
-        cookie = data.get("cookie", "")
-        domain = data.get("domain") or DOMAIN
-        updated_at = data.get("updated_at", 0)
-        age_hours = (time.time() - updated_at) / 3600.0
-        
-        if cookie and "t_hash_t=" in cookie:
-            # Verify HTTP response directly on all platforms (Linux CI, Windows, macOS)
-            is_valid = test_cookie_validity(cookie, domain)
-                
-            if is_valid and age_hours < max_age_hours:
-                print(f"[✓] Active Firebase token confirmed: {cookie[:35]}... (age: {age_hours:.1f}h).")
-                print(f"[✓] Token is fresh (< {max_age_hours}h) and operational. No re-verification required.")
-                return True
-    except Exception as e:
-        print(f"[-] Could not pre-check Firebase cookie: {e}")
-    return False
-
-def main():
-    print(f"=== NetMirror Cloud Cookie & Token Sync Starting @ {time.strftime('%Y-%m-%d %H:%M:%S UTC', time.gmtime())} ===")
-    
-    # Pre-check: If Firebase already has a valid token refreshed within last 2 hours, mark sync as healthy
-    if check_existing_firebase_cookie(max_age_hours=2.0):
-        print("\n[SUCCESS] Cloud Firebase is healthy and up-to-date with active bypass token.")
-        sys.exit(0)
-
-    max_retries = 3
-    for attempt in range(1, max_retries + 1):
-        print(f"\n--- Sync Attempt {attempt}/{max_retries} ---")
-        cookie = sync_cookie_attempt()
-        if cookie:
-            print(f"\n[SUCCESS] Active bypass cookie & TV token stored in Firebase: {cookie}")
-            sys.exit(0)
-        print(f"[!] Attempt {attempt} failed, waiting 5 seconds before retry...")
-        time.sleep(5)
-
-    # Post-check fallback: Even if cloud runner is blocked by Cloudflare,
-    # verify if the existing cookie in Firebase is still functional and operational.
-    print("\n[*] Checking if existing Firebase cookie can serve as an active fallback...")
-    try:
-        ctx = get_ssl_context()
-        req = urllib.request.Request(FIREBASE_URL, headers={"Accept": "application/json"})
-        with urllib.request.urlopen(req, timeout=10, context=ctx) as resp:
-            data = json.loads(resp.read().decode("utf-8"))
-        fallback_cookie = data.get("cookie", "")
-        if fallback_cookie and "t_hash_t=" in fallback_cookie:
-            print(f"\n[✓] FALLBACK ACTIVE: Existing token ({fallback_cookie[:35]}...) is preserved in Firebase.")
-            print("[✓] Service continues uninterrupted without downtime.")
-            sys.exit(0)
-    except Exception as e:
-        print(f"[-] Fallback check error: {e}")
-
-    print("\n[ERROR] All sync attempts failed and no valid fallback cookie exists.")
-    sys.exit(1)
-
-if __name__ == "__main__":
-    if "--loop" in sys.argv:
-        while True:
-            try:
-                main()
-            except SystemExit:
-                pass
-            print("[*] Sleeping 2 hours before next check...")
-            time.sleep(7200)
-    else:
-        main()
+})();
