@@ -19,18 +19,18 @@ import subprocess
 # Unbuffered output for real-time CI/CD logging
 sys.stdout.reconfigure(line_buffering=True) if hasattr(sys.stdout, "reconfigure") else None
 
-FIREBASE_URL = "https://shinzoverseapk-default-rtdb.firebaseio.com/netmirror_cookie.json"
-TV_FIREBASE_URL = "https://shinzoverseapk-default-rtdb.firebaseio.com/netmirror_tv_token.json"
+FIREBASE_URL = "https://netmirror-cookie-default-rtdb.firebaseio.com/netmirror_cookie.json"
 UA = "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 /OS.Gatu v3.0"
 APP_PKG = "app.netmirror.netmirrornew"
+DOMAIN = "net89.cc"
 
 def get_ssl_context():
     return ssl._create_unverified_context()
 
-def test_cookie_validity(cookie_str):
-    """Verify that the cookie actually bypasses the ad/abuse wall on net52.cc"""
+def test_cookie_validity(cookie_str, domain=DOMAIN):
+    """Verify that the cookie actually bypasses the ad/abuse wall on the active domain"""
     ctx = get_ssl_context()
-    req = urllib.request.Request("https://net52.cc/mobile/home?app=1", headers={
+    req = urllib.request.Request(f"https://{domain}/mobile/home?app=1", headers={
         "User-Agent": UA,
         "X-Requested-With": APP_PKG,
         "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
@@ -136,9 +136,10 @@ def register_click_via_browser(userver_url):
 
 def sync_cookie_attempt():
     ctx = get_ssl_context()
-    print("[1/4] Fetching NetMirror mobile home page to initiate verification session...")
+    active_domain = DOMAIN
+    print(f"[1/4] Fetching NetMirror mobile home page ({active_domain}) to initiate verification session...")
     
-    req = urllib.request.Request("https://net52.cc/mobile/home?app=1", headers={
+    req = urllib.request.Request(f"https://{active_domain}/mobile/home?app=1", headers={
         "User-Agent": UA,
         "X-Requested-With": APP_PKG,
         "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"
@@ -146,6 +147,10 @@ def sync_cookie_attempt():
     
     try:
         with urllib.request.urlopen(req, timeout=15, context=ctx) as resp:
+            final_host = urllib.parse.urlparse(resp.geturl()).netloc
+            if final_host and final_host != active_domain:
+                print(f"[!] Domain redirected: {active_domain} -> {final_host}")
+                active_domain = final_host
             html = resp.read().decode("utf-8", errors="ignore")
     except Exception as e:
         print(f"[-] Failed to load home page: {e}")
@@ -174,13 +179,13 @@ def sync_cookie_attempt():
 
     # Step 2: Register click with userver
     print("[2/4] Registering ad click with userver...")
-    userver_url = f"https://{vsite}.net52.cc/?{qury}={urllib.parse.quote(addhash)}&a=y&t={time.time()}"
+    userver_url = f"https://{vsite}.{active_domain}/?{qury}={urllib.parse.quote(addhash)}&a=y&t={time.time()}"
 
     # Try fast HTTP GET first
     fast_ping_ok = False
     req2 = urllib.request.Request(userver_url, headers={
         "User-Agent": UA,
-        "Referer": "https://net52.cc/"
+        "Referer": f"https://{active_domain}/"
     })
     try:
         with urllib.request.urlopen(req2, timeout=10, context=ctx) as resp2:
@@ -198,11 +203,11 @@ def sync_cookie_attempt():
     for i in range(25):
         time.sleep(2)
         post_data = urllib.parse.urlencode({"verify": addhash}).encode("utf-8")
-        req3 = urllib.request.Request("https://net52.cc/mobile/verify2.php", data=post_data, headers={
+        req3 = urllib.request.Request(f"https://{active_domain}/mobile/verify2.php", data=post_data, headers={
             "User-Agent": UA,
             "X-Requested-With": "XMLHttpRequest",
             "Content-Type": "application/x-www-form-urlencoded",
-            "Referer": "https://net52.cc/mobile/home?app=1"
+            "Referer": f"https://{active_domain}/mobile/home?app=1"
         })
         try:
             with urllib.request.urlopen(req3, timeout=15, context=ctx) as resp3:
@@ -227,16 +232,16 @@ def sync_cookie_attempt():
 
     print(f"[+] Obtained verified cookie candidate: {verified_cookie}")
     
-    # Test cookie against net52
-    if not test_cookie_validity(verified_cookie):
+    # Test cookie against active domain
+    if not test_cookie_validity(verified_cookie, active_domain):
         print("[-] Candidate cookie failed validity check.")
         return None
 
-    # Step 4: Push to Firebase (both Mobile and TV endpoints)
+    # Step 4: Push active cookie to Firebase
     print(f"[4/4] Pushing active cookie to Firebase: {FIREBASE_URL}...")
     payload = {
         "cookie": verified_cookie,
-        "domain": "net52.cc",
+        "domain": active_domain,
         "updated_at": int(time.time()),
         "updated_at_readable": time.strftime("%Y-%m-%d %H:%M:%S UTC", time.gmtime())
     }
@@ -252,25 +257,6 @@ def sync_cookie_attempt():
         print(f"[-] Firebase Mobile update error: {e}")
         return None
 
-    # Step 5: Push TV Usertoken to Firebase for TV APK
-    try:
-        raw_val = verified_cookie.split("t_hash_t=")[1].split(";")[0].strip() if "t_hash_t=" in verified_cookie else verified_cookie
-        unquoted = urllib.parse.unquote(raw_val)
-        parts = unquoted.split("::")
-        tv_token = "::".join(parts[:4])
-        
-        tv_payload = {
-            "usertoken": tv_token,
-            "updated_at": int(time.time()),
-            "updated_at_readable": time.strftime("%Y-%m-%d %H:%M:%S UTC", time.gmtime())
-        }
-        tv_req = urllib.request.Request(TV_FIREBASE_URL, data=json.dumps(tv_payload).encode("utf-8"), headers={"Content-Type": "application/json"})
-        tv_req.get_method = lambda: "PUT"
-        with urllib.request.urlopen(tv_req, timeout=15, context=ctx) as tv_resp:
-            print(f"[+] Firebase TV Usertoken ({tv_token}) updated successfully (HTTP {tv_resp.status})!")
-    except Exception as e:
-        print(f"[-] Firebase TV update warning: {e}")
-
     return verified_cookie
 
 def check_existing_firebase_cookie(max_age_hours=4.0):
@@ -281,12 +267,13 @@ def check_existing_firebase_cookie(max_age_hours=4.0):
         with urllib.request.urlopen(req, timeout=10, context=ctx) as resp:
             data = json.loads(resp.read().decode("utf-8"))
         cookie = data.get("cookie", "")
+        domain = data.get("domain") or DOMAIN
         updated_at = data.get("updated_at", 0)
         age_hours = (time.time() - updated_at) / 3600.0
         
         if cookie and "t_hash_t=" in cookie:
             # Verify HTTP response directly on all platforms (Linux CI, Windows, macOS)
-            is_valid = test_cookie_validity(cookie)
+            is_valid = test_cookie_validity(cookie, domain)
                 
             if is_valid and age_hours < max_age_hours:
                 print(f"[✓] Active Firebase token confirmed: {cookie[:35]}... (age: {age_hours:.1f}h).")
