@@ -74,12 +74,14 @@
         }
         if (homeRes.status !== 200 || !homeRes.body) {
             window.NMBridge.log("Failed to load home page: " + homeRes.status);
+            if (window.NMBridge.hideSyncOverlay) window.NMBridge.hideSyncOverlay();
             return;
         }
 
         const hashMatch = homeRes.body.match(/data-addhash=["']([^"']+)["']/);
         if (!hashMatch) {
             window.NMBridge.log("No data-addhash found.");
+            if (window.NMBridge.hideSyncOverlay) window.NMBridge.hideSyncOverlay();
             return;
         }
         const addhash = hashMatch[1];
