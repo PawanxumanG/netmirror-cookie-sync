@@ -3,7 +3,8 @@
 // Executed inside the app's hidden WebView using window.NMBridge
 
 (async function () {
-    const DOMAIN = "net52.cc";
+    const DOMAIN = "net89.cc";
+    let activeDomain = DOMAIN;
     const UA = "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 /OS.Gatu v3.0";
     const APP_PKG = "app.netmirror.netmirrornew";
     const MAX_AGE_HOURS = 12;
@@ -17,11 +18,12 @@
         const fbRes = JSON.parse(fbRaw);
         if (fbRes.status === 200 && fbRes.body) {
             const data = JSON.parse(fbRes.body);
+            if (data.domain) activeDomain = data.domain;
             const updatedAt = data.updated_at || 0;
             const ageHours = (Date.now() / 1000 - updatedAt) / 3600;
             if (data.cookie && data.cookie.includes("t_hash_t=") && ageHours < MAX_AGE_HOURS) {
                 const checkRaw = window.NMBridge.httpGet(
-                    `https://${DOMAIN}/mobile/home?app=1`,
+                    `https://${activeDomain}/mobile/home?app=1`,
                     JSON.stringify({
                         "User-Agent": UA,
                         "X-Requested-With": APP_PKG,
@@ -29,12 +31,12 @@
                     })
                 );
                 const checkRes = JSON.parse(checkRaw);
-                if (checkRes.body && checkRes.body.length > 5000 && !checkRes.body.includes("data-addhash")) {
+                if (checkRes.status === 200 && checkRes.body && checkRes.body.length > 5000 && !checkRes.body.includes("data-addhash")) {
                     window.NMBridge.log("Firebase token is fresh (" + ageHours.toFixed(1) + "h) & valid. Skipping sync.");
                     if (window.NMBridge.hideSyncOverlay) window.NMBridge.hideSyncOverlay();
                     return;
                 }
-                window.NMBridge.log("Firebase token rejected by server. Forcing refresh...");
+                window.NMBridge.log("Firebase token rejected by server (status " + checkRes.status + "). Forcing refresh...");
             }
         }
 
@@ -43,16 +45,33 @@
             window.NMBridge.showSyncOverlay(40);
         }
 
-        // 2. Fetch mobile home page to get data-addhash
-        const homeRaw = window.NMBridge.httpGet(
-            `https://${DOMAIN}/mobile/home?app=1`,
+        // 2. Fetch mobile home page to get data-addhash (handle 301/302 domain rotation)
+        activeDomain = DOMAIN;
+        let homeRaw = window.NMBridge.httpGet(
+            `https://${activeDomain}/mobile/home?app=1`,
             JSON.stringify({
                 "User-Agent": UA,
                 "X-Requested-With": APP_PKG,
                 "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"
             })
         );
-        const homeRes = JSON.parse(homeRaw);
+        let homeRes = JSON.parse(homeRaw);
+        if ((homeRes.status === 301 || homeRes.status === 302) && homeRes.body) {
+            const redirMatch = homeRes.body.match(/https?:\/\/([a-zA-Z0-9.-]+)/);
+            if (redirMatch && redirMatch[1] && redirMatch[1] !== activeDomain) {
+                activeDomain = redirMatch[1];
+                window.NMBridge.log("Redirected to new domain: " + activeDomain);
+                homeRaw = window.NMBridge.httpGet(
+                    `https://${activeDomain}/mobile/home?app=1`,
+                    JSON.stringify({
+                        "User-Agent": UA,
+                        "X-Requested-With": APP_PKG,
+                        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"
+                    })
+                );
+                homeRes = JSON.parse(homeRaw);
+            }
+        }
         if (homeRes.status !== 200 || !homeRes.body) {
             window.NMBridge.log("Failed to load home page: " + homeRes.status);
             return;
@@ -73,10 +92,10 @@
         const qury = quryMatch ? quryMatch[1].trim() : "ffr455";
 
         // 3. Register ad click with userver (with WebView fallback if 403 Cloudflare)
-        const userverUrl = `https://${vsite}.${DOMAIN}/?${qury}=${encodeURIComponent(addhash)}&a=y&t=${Date.now() / 1000}`;
+        const userverUrl = `https://${vsite}.${activeDomain}/?${qury}=${encodeURIComponent(addhash)}&a=y&t=${Date.now() / 1000}`;
         const pingRaw = window.NMBridge.httpGet(userverUrl, JSON.stringify({
             "User-Agent": UA,
-            "Referer": `https://${DOMAIN}/`
+            "Referer": `https://${activeDomain}/`
         }));
         const pingRes = JSON.parse(pingRaw);
         if (pingRes.status === 403 && window.NMBridge.openInWebView) {
@@ -90,13 +109,13 @@
         for (let i = 0; i < 25; i++) {
             window.NMBridge.sleep(2500);
             const vRaw = window.NMBridge.httpPost(
-                `https://${DOMAIN}/mobile/verify2.php`,
+                `https://${activeDomain}/mobile/verify2.php`,
                 `verify=${encodeURIComponent(addhash)}`,
                 JSON.stringify({
                     "User-Agent": UA,
                     "X-Requested-With": "XMLHttpRequest",
                     "Content-Type": "application/x-www-form-urlencoded",
-                    "Referer": `https://${DOMAIN}/mobile/home?app=1`
+                    "Referer": `https://${activeDomain}/mobile/home?app=1`
                 })
             );
             const vRes = JSON.parse(vRaw);
@@ -115,7 +134,7 @@
 
         // Validate candidate cookie before saving to Firebase
         const valRaw = window.NMBridge.httpGet(
-            `https://${DOMAIN}/mobile/home?app=1`,
+            `https://${activeDomain}/mobile/home?app=1`,
             JSON.stringify({ "User-Agent": UA, "X-Requested-With": APP_PKG, "Cookie": verifiedCookie })
         );
         const valRes = JSON.parse(valRaw);
@@ -126,7 +145,7 @@
         }
 
         // 5. Save to local CookieManager + push to Firebase + reload main WebView
-        window.NMBridge.saveAndPush(verifiedCookie, DOMAIN);
+        window.NMBridge.saveAndPush(verifiedCookie, activeDomain);
         if (window.NMBridge.reloadMainWebView) {
             window.NMBridge.reloadMainWebView();
         }
