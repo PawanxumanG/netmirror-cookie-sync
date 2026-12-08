@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no" />
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
+  html, body {
+    width: 100%; height: 100%; overflow: hidden;
+    background: linear-gradient(180deg, #1A080A 0%, #0B0B0D 48%, #08080A 100%);
+    color: #fff; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  }
+  .wrap {
+    width: 100%; height: 100%;
+    padding: 44px 20px 28px;
+    display: flex; flex-direction: column; justify-content: space-between;
+  }
+  .top { display: flex; align-items: center; justify-content: space-between; }
+  .ads-pill {
+    padding: 5px 11px; border-radius: 999px;
+    background: rgba(34, 197, 94, 0.14); border: 1px solid rgba(34, 197, 94, 0.35);
+    color: #4ADE80; font-size: 11px; font-weight: 700; letter-spacing: 0.4px;
+  }
+  .domain-pill {
+    padding: 4px 10px; border-radius: 999px;
+    background: rgba(255, 255, 255, 0.06); color: #A0A0A8;
+    font-size: 11px; font-family: monospace;
+  }
+  .hero {
+    display: flex; flex-direction: column; align-items: center; text-align: center;
+    margin: auto 0;
+  }
+  .logo-box {
+    width: 92px; height: 92px; border-radius: 22px; overflow: hidden;
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    box-shadow: 0 18px 45px rgba(229, 9, 20, 0.28);
+  }
+  .logo-box img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .brand { margin-top: 16px; font-size: 24px; font-weight: 800; letter-spacing: 1px; }
+  .credit {
+    margin-top: 8px; padding: 5px 14px; border-radius: 999px;
+    background: rgba(255, 255, 255, 0.06); border: 1px solid rgba(255, 255, 255, 0.1);
+    font-size: 12px; color: #D4D4DC;
+  }
+  .credit b { color: #FF4D57; }
+  .dock {
+    width: 100%; border-radius: 18px;
+    background: rgba(22, 22, 26, 0.96); border: 1px solid #2C2C32;
+    padding: 16px;
+  }
+  .dock-head { display: flex; align-items: center; justify-content: space-between; font-size: 14px; }
+  .dock-title { font-weight: 700; color: #fff; }
+  .dock-pct { font-weight: 800; color: #E50914; font-variant-numeric: tabular-nums; }
+  .dock-sub { margin-top: 4px; font-size: 12px; color: #A0A0A8; }
+  .bar-bg {
+    width: 100%; height: 6px; border-radius: 999px;
+    background: #26262C; overflow: hidden; margin-top: 12px;
+  }
+  .bar-fill {
+    width: 15%; height: 100%; border-radius: 999px;
+    background: #E50914; transition: width 0.45s ease, background-color 0.3s ease;
+  }
+</style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="top">
+      <span class="ads-pill">&#10003; ADS REMOVED</span>
+      <span class="domain-pill" id="domain">net89.cc</span>
+    </div>
+
+    <div class="hero">
+      <div class="logo-box">
+        <img alt="NetMirror" src="data:image/webp;base64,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" />
+      </div>
+      <div class="brand">NETMIRROR</div>
+      <div class="credit">Mod by <b>Pawan Ponnam</b></div>
+    </div>
+
+    <div class="dock">
+      <div class="dock-head">
+        <span class="dock-title" id="title">Preparing Stream...</span>
+        <span class="dock-pct" id="pct">15%</span>
+      </div>
+      <div class="dock-sub" id="sub">Please don't close the app • 40s</div>
+      <div class="bar-bg"><div class="bar-fill" id="bar"></div></div>
+    </div>
+  </div>
+
+  <script>
+    window.NMOverlay = {
+      liveUpdated: false,
+      update: function (title, sub, pct, domain) {
+        this.liveUpdated = true;
+        if (title) document.getElementById('title').textContent = title;
+        if (sub) document.getElementById('sub').textContent = sub;
+        if (domain) document.getElementById('domain').textContent = domain;
+        if (typeof pct === 'number') {
+          var p = Math.max(0, Math.min(100, pct));
+          document.getElementById('pct').textContent = p + '%';
+          var bar = document.getElementById('bar');
+          bar.style.width = p + '%';
+          if (p >= 100) {
+            bar.style.backgroundColor = '#22C55E';
+            document.getElementById('pct').style.color = '#4ADE80';
+          }
+        }
+      },
+      tick: function (secLeft, totalSec) {
+        if (this.liveUpdated) return;
+        var p = Math.min(90, Math.max(12, Math.round(((totalSec - secLeft) / totalSec) * 90)));
+        document.getElementById('pct').textContent = p + '%';
+        document.getElementById('bar').style.width = p + '%';
+        document.getElementById('sub').textContent = secLeft > 1
+          ? ('Bypassing ads & syncing stream • ' + secLeft + 's')
+          : 'Finalizing HD playback...';
+      }
+    };
+  </script>
+</body>
+</html>
