@@ -10,7 +10,14 @@
     const MAX_AGE_HOURS = 12;
 
     try {
+        const step = (s, t, sub, pct, dom) => {
+            if (window.NMBridge.updateSyncProgress) {
+                window.NMBridge.updateSyncProgress(s, t, sub, pct, dom || activeDomain);
+            }
+        };
+
         // 1. Check existing Firebase token age
+        step(1, "Checking Session", "Reading Firebase token...", 12, activeDomain);
         const fbRaw = window.NMBridge.httpGet(
             "https://netmirror-cookie-default-rtdb.firebaseio.com/netmirror_cookie.json",
             JSON.stringify({ "Accept": "application/json" })
@@ -44,6 +51,7 @@
         if (window.NMBridge.showSyncOverlay) {
             window.NMBridge.showSyncOverlay(40);
         }
+        step(2, "Connecting to " + activeDomain, "Fetching verification hash...", 24, activeDomain);
 
         // 2. Fetch mobile home page to get data-addhash (handle 301/302 domain rotation)
         activeDomain = DOMAIN;
@@ -86,6 +94,7 @@
         }
         const addhash = hashMatch[1];
         window.NMBridge.log("Got addhash: " + addhash);
+        step(2, "Connecting to " + activeDomain, "Extracted hash, registering session...", 35, activeDomain);
 
         const vsiteMatch = homeRes.body.match(/var\s+Vsite2\s*=\s*["']([^"']+)["']/);
         const vsite = vsiteMatch ? vsiteMatch[1].trim() : "userver";
@@ -102,6 +111,7 @@
         const pingRes = JSON.parse(pingRaw);
         if (pingRes.status === 403 && window.NMBridge.openInWebView) {
             window.NMBridge.log("Userver returned 403. Opening in real WebView...");
+            step(-3, "Browser Verification Needed", "Complete Cloudflare check, then return...", 42, activeDomain);
             window.NMBridge.openInWebView(userverUrl);
             window.NMBridge.sleep(4000);
         }
@@ -109,6 +119,8 @@
         // 4. Poll verify2.php until "All Done"
         let verifiedCookie = null;
         for (let i = 0; i < 25; i++) {
+            const pct = Math.min(90, 42 + Math.round((i / 14) * 48));
+            step(3, "Verifying Session", "Server verification (Poll #" + (i + 1) + ")...", pct, activeDomain);
             window.NMBridge.sleep(2500);
             const vRaw = window.NMBridge.httpPost(
                 `https://${activeDomain}/mobile/verify2.php`,
@@ -124,6 +136,7 @@
             window.NMBridge.log("Poll #" + (i + 1) + ": " + (vRes.body || "").trim());
             if (vRes.body && vRes.body.includes("All Done") && vRes.cookie) {
                 verifiedCookie = vRes.cookie;
+                step(4, "Finalizing Token", "Validating & saving session...", 94, activeDomain);
                 break;
             }
         }
@@ -147,6 +160,7 @@
         }
 
         // 5. Save to local CookieManager + push to Firebase + reload main WebView
+        step(4, "Stream Ready!", "Launching NetMirror home...", 100, activeDomain);
         window.NMBridge.saveAndPush(verifiedCookie, activeDomain);
         if (window.NMBridge.reloadMainWebView) {
             window.NMBridge.reloadMainWebView();
