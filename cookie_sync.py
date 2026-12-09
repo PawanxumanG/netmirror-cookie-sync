@@ -2,7 +2,7 @@
 """
 NetMirror Cloud Cookie Sync (High Reliability Edition)
 Runs automatically via GitHub Actions / local daemon to keep Firebase Realtime Database
-loaded with active, verified bypass cookies for NetMirror Android and Android TV APKs.
+loaded with active, verified bypass cookies for the NetMirror Android APK.
 Uses dynamic parameter extraction and browser automation to bypass Cloudflare protection.
 """
 
@@ -237,7 +237,7 @@ def sync_cookie_attempt():
         print("[-] Candidate cookie failed validity check.")
         return None
 
-    # Step 4: Push active cookie to Firebase
+    # Step 4: Push to Firebase
     print(f"[4/4] Pushing active cookie to Firebase: {FIREBASE_URL}...")
     payload = {
         "cookie": verified_cookie,
@@ -252,9 +252,9 @@ def sync_cookie_attempt():
 
     try:
         with urllib.request.urlopen(fb_req, timeout=15, context=ctx) as fb_resp:
-            print(f"[+] Firebase Mobile Cookie updated successfully (HTTP {fb_resp.status})!")
+            print(f"[+] Firebase Cookie updated successfully (HTTP {fb_resp.status})!")
     except Exception as e:
-        print(f"[-] Firebase Mobile update error: {e}")
+        print(f"[-] Firebase update error: {e}")
         return None
 
     return verified_cookie
@@ -284,7 +284,7 @@ def check_existing_firebase_cookie(max_age_hours=4.0):
     return False
 
 def main():
-    print(f"=== NetMirror Cloud Cookie & Token Sync Starting @ {time.strftime('%Y-%m-%d %H:%M:%S UTC', time.gmtime())} ===")
+    print(f"=== NetMirror Cloud Cookie Sync Starting @ {time.strftime('%Y-%m-%d %H:%M:%S UTC', time.gmtime())} ===")
     
     # Pre-check: If Firebase already has a valid token refreshed within last 2 hours, mark sync as healthy
     if check_existing_firebase_cookie(max_age_hours=2.0):
@@ -296,7 +296,7 @@ def main():
         print(f"\n--- Sync Attempt {attempt}/{max_retries} ---")
         cookie = sync_cookie_attempt()
         if cookie:
-            print(f"\n[SUCCESS] Active bypass cookie & TV token stored in Firebase: {cookie}")
+            print(f"\n[SUCCESS] Active bypass cookie stored in Firebase: {cookie}")
             sys.exit(0)
         print(f"[!] Attempt {attempt} failed, waiting 5 seconds before retry...")
         time.sleep(5)
